@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador Estratégico & Presupuestario</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Estilos base -->
+    <style>
+        body { background-color: #f9fafb; font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        /* Custom scrollbar para tablas */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Import Map para dependencias -->
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18.2.0",
+            "react-dom": "https://esm.sh/react-dom@18.2.0",
+            "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+            "recharts": "https://esm.sh/recharts@2.12.0?external=react,react-dom",
+            "lucide-react": "https://esm.sh/lucide-react@0.330.0?external=react,react-dom"
+        }
+    }
+    </script>
+
+    <!-- Aplicación React -->
+    <script type="module">
+        import React, { useState, useEffect, useMemo } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { 
+            BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
+            ResponsiveContainer, Cell, AreaChart, Area, ReferenceLine, Legend
+        } from 'recharts';
+        import { 
+            TrendingUp, AlertTriangle, Users, Target, Plus, Trash2, 
+            RefreshCw, DollarSign, Calendar, Activity, Settings, X, Check, BarChart2,
+            Download, FileText, PieChart, Save, Lock, LogOut, User
+        } from 'lucide-react';
+
+        const SimuladorEstrategico = () => {
+            // --- ESTADO AUTENTICACIÓN ---
+            const [isAuthenticated, setIsAuthenticated] = useState(false);
+            const [loginUser, setLoginUser] = useState("");
+            const [loginPass, setLoginPass] = useState("");
+            const [loginError, setLoginError] = useState("");
+
+            // --- ESTADO INICIAL APP ---
+            const [objetivoTotal, setObjetivoTotal] = useState(2500000); // 2.5M m2
+            const [precioPromedio, setPrecioPromedio] = useState(1500); // Precio base ARS/m2
+
+            // Mix Macro (Porcentajes Generales)
+            const [mix, setMix] = useState({
+                frigorificos: 35,
+                agro: 30,
+                industrial: 25,
+                congelados: 10
+            });
+
+            // Factores de Estacionalidad (0.0 a 2.0)
+            const SEASONALITY_PROFILES = {
+                CONSTANT: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                SUMMER_PEAK: [1.3, 1.2, 1.0, 0.8, 0.7, 0.7, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4], 
+                WINTER_PEAK: [0.7, 0.8, 0.9, 1.0, 1.2, 1.3, 1.3, 1.2, 1.0, 0.9, 0.8, 0.7], 
+                CITRUS: [0.1, 0.1, 0.3, 0.8, 1.8, 2.0, 1.8, 1.2, 0.5, 0.2, 0.1, 0.1], 
+                PEPITA: [1.2, 1.6, 1.8, 1.2, 0.6, 0.4, 0.3, 0.3, 0.4, 0.6, 0.8, 1.0], 
+                FIESTAS: [0.8, 0.8, 0.9, 0.9, 0.9, 1.0, 1.0, 1.1, 1.2, 1.3, 1.5, 0.6], 
+                BERRIES: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.5, 1.5, 2.0, 1.5, 0.5], 
+            };
+
+            // --- DATA INDUSTRIA EDITABLE ---
+            const [dataIndustria, setDataIndustria] = useState({
+                frigorificos: {
+                color: '#ef4444',
+                label: 'Frigoríficos',
+                priceM2: 1400, 
+                subsegments: [
+                    { id: 1, name: 'Carne Vacuna (Exp)', share: 40, m2Box: 1.20, lot: 12000, profile: 'FIESTAS' },
+                    { id: 2, name: 'Avícola (Ind)', share: 35, m2Box: 0.95, lot: 25000, profile: 'CONSTANT' },
+                    { id: 3, name: 'Pesca (Exp)', share: 15, m2Box: 0.50, lot: 15000, profile: 'SUMMER_PEAK' }, 
+                    { id: 4, name: 'Porcino (Local)', share: 10, m2Box: 0.90, lot: 5000, profile: 'CONSTANT' }
+                ]
+                },
+                agro: {
+                color: '#22c55e',
+                label: 'Agro',
+                priceM2: 1800, 
+                subsegments: [
+                    { id: 5, name: 'Limón (NOA)', share: 35, m2Box: 1.10, lot: 15000, profile: 'CITRUS' },
+                    { id: 6, name: 'Pepita (Sur)', share: 30, m2Box: 1.15, lot: 12000, profile: 'PEPITA' },
+                    { id: 7, name: 'Pesada (Hortaliza)', share: 20, m2Box: 0.70, lot: 8000, profile: 'CONSTANT' },
+                    { id: 8, name: 'Fina (Berries)', share: 15, m2Box: 0.45, lot: 5000, profile: 'BERRIES' }
+                ]
+                },
+                industrial: {
+                color: '#64748b',
+                label: 'Industrial',
+                priceM2: 1100, 
+                subsegments: [
+                    { id: 9, name: 'Alimentos Secos', share: 40, m2Box: 0.60, lot: 15000, profile: 'CONSTANT' },
+                    { id: 10, name: 'Bebidas (Vinos)', share: 30, m2Box: 0.85, lot: 8000, profile: 'SUMMER_PEAK' },
+                    { id: 11, name: 'Química/Limpieza', share: 20, m2Box: 0.70, lot: 5000, profile: 'CONSTANT' },
+                    { id: 12, name: 'Varios Ind.', share: 10, m2Box: 1.00, lot: 2000, profile: 'CONSTANT' }
+                ]
+                },
+                congelados: {
+                color: '#3b82f6',
+                label: 'Congelados',
+                priceM2: 1600, 
+                subsegments: [
+                    { id: 13, name: 'Papas (Masivo)', share: 60, m2Box: 0.80, lot: 25000, profile: 'CONSTANT' },
+                    { id: 14, name: 'Hamburguesas', share: 25, m2Box: 0.60, lot: 8000, profile: 'SUMMER_PEAK' }, 
+                    { id: 15, name: 'Vegetales IQF', share: 15, m2Box: 0.70, lot: 3000, profile: 'WINTER_PEAK' } 
+                ]
+                }
+            });
+
+            // --- CÁLCULOS DINÁMICOS ---
+            const [resultados, setResultados] = useState([]);
+            const [totalPorcentaje, setTotalPorcentaje] = useState(100);
+            const [metricasGlobales, setMetricasGlobales] = useState({ clientes: 0, cajas: 0, facturacion: 0 });
+            const [monthlyData, setMonthlyData] = useState([]);
+            
+            // Analytics States
+            const [revenueData, setRevenueData] = useState([]);
+            const [efficiencyData, setEfficiencyData] = useState([]);
+            const [operationalData, setOperationalData] = useState([]);
+            const [comparativeData, setComparativeData] = useState([]);
+
+            // Modal de Edición de Estacionalidad
+            const [modalOpen, setModalOpen] = useState(false);
+            const [editingSub, setEditingSub] = useState(null); 
+            const [tempFactors, setTempFactors] = useState(Array(12).fill(1));
+
+            // --- EFECTO: VERIFICAR LOGIN PREVIO ---
+            useEffect(() => {
+                const loggedIn = localStorage.getItem('simulador_auth');
+                if (loggedIn === 'true') {
+                    setIsAuthenticated(true);
+                }
+            }, []);
+
+            // --- EFECTO: CARGAR DATOS GUARDADOS ---
+            useEffect(() => {
+                if (!isAuthenticated) return; // No cargar datos si no está autenticado
+                const savedData = localStorage.getItem('simulador_data_v1');
+                if (savedData) {
+                try {
+                    const parsedData = JSON.parse(savedData);
+                    if(parsedData.objetivoTotal) setObjetivoTotal(parsedData.objetivoTotal);
+                    if(parsedData.precioPromedio) setPrecioPromedio(parsedData.precioPromedio);
+                    if(parsedData.mix) setMix(parsedData.mix);
+                    if(parsedData.dataIndustria) setDataIndustria(parsedData.dataIndustria);
+                } catch (e) {
+                    console.error("Error al cargar datos guardados:", e);
+                }
+                }
+            }, [isAuthenticated]);
+
+            useEffect(() => {
+                let nuevoTotalPorcentaje = 0;
+                let listaDesglose = [];
+                let totalClientes = 0;
+                let totalCajas = 0;
+                let totalFacturacion = 0;
+                let segmentTotals = {}; 
+
+                Object.keys(mix).forEach(key => {
+                nuevoTotalPorcentaje += mix[key];
+                const volumenSegmento = objetivoTotal * (mix[key] / 100);
+                const config = dataIndustria[key];
+
+                segmentTotals[key] = {
+                    name: config.label,
+                    color: config.color,
+                    m2: 0,
+                    revenue: 0,
+                    clients: 0,
+                    boxes: 0
+                };
+
+                config.subsegments.forEach(sub => {
+                    const volSub = volumenSegmento * (sub.share / 100);
+                    const cantCajas = sub.m2Box > 0 ? volSub / sub.m2Box : 0;
+                    const clientesNecesarios = sub.lot > 0 ? Math.max(1, Math.round(cantCajas / sub.lot)) : 0;
+                    const revSub = volSub * config.priceM2;
+                    const m2Lot = sub.m2Box * sub.lot; // m2 por lote
+                    
+                    totalClientes += clientesNecesarios;
+                    totalCajas += cantCajas;
+                    totalFacturacion += revSub;
+
+                    segmentTotals[key].m2 += volSub;
+                    segmentTotals[key].revenue += revSub;
+                    segmentTotals[key].clients += clientesNecesarios;
+                    segmentTotals[key].boxes += cantCajas;
+
+                    listaDesglose.push({
+                    key: key,
+                    id: sub.id,
+                    segmento: config.label,
+                    subsegmento: sub.name,
+                    color: config.color,
+                    share: sub.share,
+                    volumenM2: Math.round(volSub),
+                    cajas: Math.round(cantCajas),
+                    clientes: clientesNecesarios,
+                    lote: sub.lot,
+                    m2Box: sub.m2Box,
+                    m2Lot: m2Lot, 
+                    profile: sub.profile,
+                    customFactors: sub.customFactors,
+                    price: config.priceM2
+                    });
+                });
+                });
+
+                setTotalPorcentaje(nuevoTotalPorcentaje);
+                setResultados(listaDesglose);
+                setMetricasGlobales({ 
+                clientes: totalClientes, 
+                cajas: Math.round(totalCajas),
+                facturacion: totalFacturacion
+                });
+
+                // --- CÁLCULOS MENSUALES (Estacionalidad) ---
+                const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+                const newMonthlyData = meses.map((mes, mesIdx) => {
+                let monthObj = { name: mes, Objetivo: objetivoTotal }; 
+                let revObj = { name: mes };
+                let opsObj = { name: mes };
+
+                Object.keys(mix).forEach(key => {
+                    const config = dataIndustria[key];
+                    let volMesSegmento = 0;
+                    let cajasMesSegmento = 0;
+                    
+                    const volBaseSegmento = objetivoTotal * (mix[key] / 100);
+
+                    config.subsegments.forEach(sub => {
+                    let profileFactors;
+                    if (sub.profile === 'CUSTOM' && sub.customFactors) {
+                        profileFactors = sub.customFactors;
+                    } else {
+                        profileFactors = SEASONALITY_PROFILES[sub.profile] || SEASONALITY_PROFILES.CONSTANT;
+                    }
+
+                    const factor = (profileFactors && profileFactors[mesIdx] !== undefined) ? profileFactors[mesIdx] : 1;
+                    const volBaseSub = volBaseSegmento * (sub.share / 100);
+                    
+                    const volReal = volBaseSub * factor;
+                    volMesSegmento += volReal;
+                    cajasMesSegmento += (sub.m2Box > 0 ? volReal / sub.m2Box : 0);
+                    });
+
+                    monthObj[config.label] = Math.round(volMesSegmento);
+                    revObj[config.label] = Math.round(volMesSegmento * config.priceM2);
+                    opsObj[config.label] = Math.round(cajasMesSegmento);
+                });
+
+                return { volume: monthObj, revenue: revObj, ops: opsObj };
+                });
+
+                setMonthlyData(newMonthlyData.map(d => d.volume));
+                setRevenueData(newMonthlyData.map(d => d.revenue));
+                setOperationalData(newMonthlyData.map(d => d.ops));
+
+                const totalCalculatedVolume = Object.values(segmentTotals).reduce((acc, curr) => acc + curr.m2, 0);
+                const totalCalculatedClients = Object.values(segmentTotals).reduce((acc, curr) => acc + curr.clients, 0);
+
+                const compData = Object.values(segmentTotals).map(seg => ({
+                name: seg.name,
+                volShare: totalCalculatedVolume > 0 ? (seg.m2 / totalCalculatedVolume) * 100 : 0,
+                clientShare: totalCalculatedClients > 0 ? (seg.clients / totalCalculatedClients) * 100 : 0,
+                color: seg.color
+                }));
+                setComparativeData(compData);
+
+                const effData = Object.values(segmentTotals).map(seg => ({
+                name: seg.name,
+                ticket: seg.clients > 0 ? seg.revenue / seg.clients : 0,
+                color: seg.color
+                }));
+                setEfficiencyData(effData);
+
+            }, [objetivoTotal, mix, dataIndustria, precioPromedio]);
+
+            // --- PREPARAR DATA PARA GRÁFICO STACKED ---
+            const stackedChartData = useMemo(() => {
+                const data = [];
+                Object.keys(dataIndustria).forEach(key => {
+                const config = dataIndustria[key];
+                const point = { name: config.label };
+                resultados.filter(r => r.key === key).forEach(r => {
+                    point[r.subsegmento] = r.volumenM2;
+                });
+                data.push(point);
+                });
+                return data;
+            }, [resultados, dataIndustria]);
+
+
+            // --- HANDLERS ---
+            const handleLogin = (e) => {
+                e.preventDefault();
+                if (loginUser === "Mateo" && loginPass === "acevedo1") {
+                    setIsAuthenticated(true);
+                    localStorage.setItem('simulador_auth', 'true');
+                    setLoginError("");
+                } else {
+                    setLoginError("Usuario o contraseña incorrectos");
+                }
+            };
+
+            const handleLogout = () => {
+                setIsAuthenticated(false);
+                localStorage.removeItem('simulador_auth');
+                setLoginUser("");
+                setLoginPass("");
+            };
+
+            const handleSliderChange = (key, value) => {
+                setMix(prev => ({ ...prev, [key]: parseInt(value) || 0 }));
+            };
+
+            const handlePriceChange = (key, value) => {
+                setDataIndustria(prev => ({
+                ...prev,
+                [key]: { ...prev[key], priceM2: parseInt(value) || 0 }
+                }));
+            };
+
+            const handleSubsegmentChange = (segmentKey, id, field, value) => {
+                setDataIndustria(prev => {
+                const newData = { ...prev };
+                const subIndex = newData[segmentKey].subsegments.findIndex(s => s.id === id);
+                if (subIndex !== -1) {
+                    let val = value;
+                    if (field === 'share' || field === 'lot') val = parseInt(value) || 0;
+                    if (field === 'm2Box') val = parseFloat(value) || 0;
+                    if (field === 'profile') val = value; 
+                    
+                    const newSubsegments = [...newData[segmentKey].subsegments];
+                    newSubsegments[subIndex] = { ...newSubsegments[subIndex], [field]: val };
+                    
+                    newData[segmentKey] = { ...newData[segmentKey], subsegments: newSubsegments };
+                }
+                return newData;
+                });
+            };
+
+            const handleNameChange = (segmentKey, id, value) => {
+                setDataIndustria(prev => {
+                const newData = { ...prev };
+                const subIndex = newData[segmentKey].subsegments.findIndex(s => s.id === id);
+                if (subIndex !== -1) {
+                    const newSubsegments = [...newData[segmentKey].subsegments];
+                    newSubsegments[subIndex] = { ...newSubsegments[subIndex], name: value };
+                    newData[segmentKey] = { ...newData[segmentKey], subsegments: newSubsegments };
+                }
+                return newData;
+                });
+            };
+
+            const addSubsegment = (segmentKey) => {
+                const newId = Date.now();
+                setDataIndustria(prev => {
+                const newData = { ...prev };
+                newData[segmentKey].subsegments.push({
+                    id: newId,
+                    name: 'Nuevo Nicho',
+                    share: 0,
+                    m2Box: 1.0,
+                    lot: 5000,
+                    profile: 'CONSTANT'
+                });
+                return { ...newData };
+                });
+            };
+
+            const removeSubsegment = (segmentKey, id) => {
+                setDataIndustria(prev => {
+                const newData = { ...prev };
+                newData[segmentKey].subsegments = newData[segmentKey].subsegments.filter(s => s.id !== id);
+                return { ...newData };
+                });
+            };
+
+            const exportToCSV = () => {
+                const headers = [
+                "Segmento", "Sub-Segmento", "Volumen Total (m2)", "Share Segmento (%)", 
+                "Lote (Cajas)", "m2/Caja", "m2/Lote (Pedido)", "Clientes Nec.", "Cajas Totales", "Precio/m2"
+                ];
+
+                const rows = resultados.map(r => [
+                r.segmento,
+                r.subsegmento,
+                r.volumenM2,
+                r.share,
+                r.lote,
+                r.m2Box,
+                (r.m2Box * r.lote).toFixed(2),
+                r.clientes,
+                r.cajas,
+                r.price
+                ]);
+
+                const csvContent = [
+                headers.join(","),
+                ...rows.map(row => row.join(","))
+                ].join("\n");
+
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.setAttribute("href", url);
+                link.setAttribute("download", `plan_ventas_${new Date().toISOString().slice(0,10)}.csv`);
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            const saveData = () => {
+                const dataToSave = {
+                objetivoTotal,
+                precioPromedio,
+                mix,
+                dataIndustria,
+                lastSaved: new Date().toISOString()
+                };
+                try {
+                localStorage.setItem('simulador_data_v1', JSON.stringify(dataToSave));
+                window.alert("¡Datos guardados con éxito! Puedes cerrar el navegador y volver luego.");
+                } catch (e) {
+                window.alert("Hubo un error al guardar los datos. Verifica el almacenamiento de tu navegador.");
+                }
+            };
+
+            // --- MODAL HANDLERS ---
+            const openSeasonalityEditor = (segmentKey, sub) => {
+                setEditingSub({ key: segmentKey, ...sub });
+                if (sub.profile === 'CUSTOM' && sub.customFactors) {
+                setTempFactors([...sub.customFactors]);
+                } else {
+                const factors = SEASONALITY_PROFILES[sub.profile] || SEASONALITY_PROFILES.CONSTANT;
+                setTempFactors([...factors]);
+                }
+                setModalOpen(true);
+            };
+
+            const updateTempFactor = (index, value) => {
+                const newFactors = [...tempFactors];
+                const floatVal = parseFloat(value);
+                newFactors[index] = isNaN(floatVal) ? 0 : floatVal;
+                setTempFactors(newFactors);
+            };
+
+            const saveSeasonality = () => {
+                if (!editingSub) return;
+                setDataIndustria(prev => {
+                const newData = { ...prev };
+                const subIndex = newData[editingSub.key].subsegments.findIndex(s => s.id === editingSub.id);
+                if (subIndex !== -1) {
+                    const newSubsegments = [...newData[editingSub.key].subsegments];
+                    newSubsegments[subIndex] = { 
+                        ...newSubsegments[subIndex], 
+                        profile: 'CUSTOM', 
+                        customFactors: tempFactors 
+                    };
+                    newData[editingSub.key] = { ...newData[editingSub.key], subsegments: newSubsegments };
+                }
+                return newData;
+                });
+                setModalOpen(false);
+            };
+
+            const normalizeFactors = () => {
+                const sum = tempFactors.reduce((a, b) => a + b, 0);
+                if (sum === 0) return;
+                const normalized = tempFactors.map(f => (f / sum) * 12);
+                setTempFactors(normalized);
+            };
+
+            const formatCurrency = (num) => {
+                return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(num);
+            };
+            
+            const formatNumber = (num) => {
+                return new Intl.NumberFormat('es-AR').format(num);
+            };
+
+            const formatShortCurrency = (num) => {
+                if(num >= 1000000) return `$${(num/1000000).toFixed(1)}M`;
+                if(num >= 1000) return `$${(num/1000).toFixed(0)}k`;
+                return num;
+            };
+
+            // --- PANTALLA DE LOGIN ---
+            if (!isAuthenticated) {
+                return React.createElement("div", { className: "min-h-screen bg-gray-100 flex items-center justify-center p-4" },
+                    React.createElement("div", { className: "bg-white p-8 rounded-2xl shadow-xl w-full max-w-md border border-gray-200" },
+                        React.createElement("div", { className: "flex justify-center mb-6" },
+                            React.createElement("div", { className: "bg-blue-100 p-4 rounded-full" },
+                                React.createElement(Lock, { className: "w-8 h-8 text-blue-600" })
+                            )
+                        ),
+                        React.createElement("h2", { className: "text-2xl font-bold text-center text-gray-800 mb-2" }, "Acceso Restringido"),
+                        React.createElement("p", { className: "text-center text-gray-500 mb-8" }, "Ingrese sus credenciales para acceder al Simulador Estratégico"),
+                        
+                        React.createElement("form", { onSubmit: handleLogin, className: "space-y-4" },
+                            React.createElement("div", null,
+                                React.createElement("label", { className: "block text-sm font-medium text-gray-700 mb-1" }, "Usuario"),
+                                React.createElement("div", { className: "relative" },
+                                    React.createElement("div", { className: "absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none" },
+                                        React.createElement(User, { className: "h-5 w-5 text-gray-400" })
+                                    ),
+                                    React.createElement("input", {
+                                        type: "text",
+                                        value: loginUser,
+                                        onChange: (e) => setLoginUser(e.target.value),
+                                        className: "pl-10 w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none",
+                                        placeholder: "Usuario"
+                                    })
+                                )
+                            ),
+                            React.createElement("div", null,
+                                React.createElement("label", { className: "block text-sm font-medium text-gray-700 mb-1" }, "Contraseña"),
+                                React.createElement("div", { className: "relative" },
+                                    React.createElement("div", { className: "absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none" },
+                                        React.createElement(Lock, { className: "h-5 w-5 text-gray-400" })
+                                    ),
+                                    React.createElement("input", {
+                                        type: "password",
+                                        value: loginPass,
+                                        onChange: (e) => setLoginPass(e.target.value),
+                                        className: "pl-10 w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none",
+                                        placeholder: "••••••••"
+                                    })
+                                )
+                            ),
+                            loginError && React.createElement("div", { className: "bg-red-50 text-red-600 text-sm p-3 rounded flex items-center gap-2" },
+                                React.createElement(AlertTriangle, { className: "w-4 h-4" }),
+                                loginError
+                            ),
+                            React.createElement("button", {
+                                type: "submit",
+                                className: "w-full bg-blue-600 text-white p-3 rounded-lg font-bold hover:bg-blue-700 transition shadow-lg mt-4"
+                            }, "Ingresar al Sistema")
+                        )
+                    )
+                );
+            }
+
+            // --- APP PRINCIPAL (SOLO SI ESTÁ AUTENTICADO) ---
+            return React.createElement("div", { className: "p-4 md:p-6 bg-gray-50 min-h-screen font-sans text-gray-800 relative" },
+                // Header
+                React.createElement("div", { className: "mb-8 flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-4 border-gray-200" },
+                    React.createElement("div", null,
+                        React.createElement("h1", { className: "text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2" },
+                            React.createElement(TrendingUp, { className: "text-blue-600" }),
+                            " Simulador Estratégico & Presupuestario"
+                        ),
+                        React.createElement("p", { className: "text-gray-500 mt-1 text-sm md:text-base" }, "Planificación Comercial y Financiera - Cartón Corrugado")
+                    ),
+                    React.createElement("div", { className: "mt-4 md:mt-0 flex flex-wrap gap-4 items-center justify-end" },
+                        React.createElement("div", { className: "flex flex-col gap-2" },
+                            React.createElement("div", { className: "flex gap-2" },
+                                React.createElement("button", { 
+                                    onClick: exportToCSV,
+                                    className: "bg-green-600 text-white px-4 py-2 rounded-lg shadow hover:bg-green-700 transition flex items-center gap-2 text-sm font-bold justify-center"
+                                }, React.createElement(Download, { className: "w-4 h-4" }), " Exportar"),
+                                React.createElement("button", { 
+                                    onClick: saveData,
+                                    className: "bg-red-600 text-white px-4 py-2 rounded-lg shadow hover:bg-red-700 transition flex items-center gap-2 text-sm font-bold justify-center"
+                                }, React.createElement(Save, { className: "w-4 h-4" }), " Guardar")
+                            ),
+                            React.createElement("button", { 
+                                onClick: handleLogout,
+                                className: "bg-gray-200 text-gray-700 px-4 py-1 rounded-lg hover:bg-gray-300 transition flex items-center gap-2 text-xs font-bold justify-center self-end"
+                            }, React.createElement(LogOut, { className: "w-3 h-3" }), " Cerrar Sesión")
+                        ),
+                        React.createElement("div", { className: "flex gap-2 flex-nowrap overflow-x-auto pb-1 md:pb-0" },
+                            React.createElement("div", { className: "bg-white p-3 rounded-lg shadow-sm border border-gray-200 text-right flex-shrink-0 min-w-[180px]" },
+                                React.createElement("p", { className: "text-xs text-gray-400 uppercase font-semibold" }, "Facturación Est. Mes"),
+                                React.createElement("div", { className: "flex items-center gap-2 justify-end" },
+                                    React.createElement(DollarSign, { className: "w-5 h-5 text-green-600" }),
+                                    React.createElement("p", { className: "text-xl font-bold text-green-600 whitespace-nowrap" }, formatCurrency(metricasGlobales.facturacion))
+                                )
+                            ),
+                            React.createElement("div", { className: "bg-white p-3 rounded-lg shadow-sm border border-gray-200 text-right flex-shrink-0 min-w-[180px]" },
+                                React.createElement("p", { className: "text-xs text-gray-400 uppercase font-semibold" }, "Objetivo Físico"),
+                                React.createElement("div", { className: "flex items-center gap-2 justify-end" },
+                                    React.createElement(Target, { className: "w-5 h-5 text-blue-600" }),
+                                    React.createElement("p", { className: "text-xl font-bold text-blue-600 whitespace-nowrap" }, formatNumber(objetivoTotal), " m²")
+                                )
+                            )
+                        )
+                    )
+                ),
+
+                // Grid Principal
+                React.createElement("div", { className: "grid grid-cols-1 lg:grid-cols-12 gap-6" },
+                    
+                    // Panel Izquierdo
+                    React.createElement("div", { className: "lg:col-span-3 space-y-6" },
+                        // Control Objetivo
+                        React.createElement("div", { className: "bg-white p-5 rounded-xl shadow-sm border border-gray-200" },
+                            React.createElement("h2", { className: "text-md font-bold mb-4 text-gray-800 border-b pb-2" }, "Objetivo Mensual"),
+                            React.createElement("div", { className: "mb-4" },
+                                React.createElement("input", { 
+                                    type: "number", 
+                                    value: objetivoTotal,
+                                    onChange: (e) => setObjetivoTotal(parseInt(e.target.value) || 0),
+                                    className: "w-full p-2 border border-gray-300 rounded-md font-bold text-blue-600 text-lg outline-none"
+                                }),
+                                React.createElement("input", { 
+                                    type: "range", min: "1000000", max: "5000000", step: "50000", 
+                                    value: objetivoTotal, 
+                                    onChange: (e) => setObjetivoTotal(parseInt(e.target.value)),
+                                    className: "w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer mt-3 accent-blue-600"
+                                })
+                            )
+                        ),
+                        // Control Precios
+                        React.createElement("div", { className: "bg-white p-5 rounded-xl shadow-sm border border-gray-200" },
+                            React.createElement("h2", { className: "text-md font-bold mb-4 text-gray-800 border-b pb-2 flex items-center gap-2" },
+                                React.createElement(DollarSign, { className: "w-4 h-4" }), " Precios ($/m²)"
+                            ),
+                            React.createElement("div", { className: "space-y-3" },
+                                Object.keys(dataIndustria).map(key => 
+                                    React.createElement("div", { key: key, className: "flex justify-between items-center" },
+                                        React.createElement("span", { className: "text-xs font-semibold text-gray-600 w-24" }, dataIndustria[key].label),
+                                        React.createElement("input", { 
+                                            type: "number",
+                                            value: dataIndustria[key].priceM2,
+                                            onChange: (e) => handlePriceChange(key, e.target.value),
+                                            className: "w-20 text-right p-1 border border-gray-300 rounded text-sm font-medium focus:border-blue-500 outline-none"
+                                        })
+                                    )
+                                )
+                            )
+                        ),
+                        // Control Mix
+                        React.createElement("div", { className: "bg-white p-5 rounded-xl shadow-sm border border-gray-200" },
+                            React.createElement("h2", { className: "text-md font-bold mb-4 text-gray-800 border-b pb-2" }, "Mix de Cartera (%)"),
+                            React.createElement("div", { className: "space-y-4" },
+                                Object.keys(mix).map(key => 
+                                    React.createElement("div", { key: key },
+                                        React.createElement("div", { className: "flex justify-between mb-1" },
+                                            React.createElement("span", { className: "text-xs font-semibold uppercase text-gray-500" }, dataIndustria[key].label),
+                                            React.createElement("span", { className: "text-xs font-bold", style: { color: dataIndustria[key].color } }, mix[key], "%")
+                                        ),
+                                        React.createElement("input", { 
+                                            type: "range", min: "0", max: "100", 
+                                            value: mix[key], 
+                                            onChange: (e) => handleSliderChange(key, e.target.value),
+                                            className: "w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer",
+                                            style: { accentColor: dataIndustria[key].color }
+                                        })
+                                    )
+                                )
+                            ),
+                            React.createElement("div", { className: `mt-4 p-2 rounded text-xs font-medium text-center ${totalPorcentaje === 100 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}` },
+                                "Suma Total: ", totalPorcentaje, "%"
+                            )
+                        )
+                    ),
+
+                    // Panel Derecho
+                    React.createElement("div", { className: "lg:col-span-9 space-y-6" },
+                        
+                        // Gráfico Estacionalidad
+                        React.createElement("div", { className: "bg-white p-6 rounded-xl shadow-sm border border-gray-200" },
+                            React.createElement("div", { className: "flex justify-between items-center mb-4" },
+                                React.createElement("h3", { className: "text-lg font-bold text-gray-800 flex items-center gap-2" },
+                                    React.createElement(Calendar, { className: "w-5 h-5 text-purple-600" }), " Análisis de Estacionalidad Anual"
+                                ),
+                                React.createElement("div", { className: "flex items-center gap-2 text-sm" },
+                                    React.createElement("span", { className: "w-3 h-3 rounded-full bg-red-500" }), " Objetivo",
+                                    React.createElement("span", { className: "text-gray-400 text-xs ml-2" }, "(La suma de áreas debe cubrir la línea roja)")
+                                )
+                            ),
+                            React.createElement("div", { className: "h-72 w-full" },
+                                React.createElement(ResponsiveContainer, { width: "100%", height: "100%" },
+                                    React.createElement(AreaChart, { data: monthlyData, margin: { top: 10, right: 30, left: 0, bottom: 0 } },
+                                        React.createElement("defs", null,
+                                            Object.keys(dataIndustria).map(key => 
+                                                React.createElement("linearGradient", { key: key, id: `color${key}`, x1: "0", y1: "0", x2: "0", y2: "1" },
+                                                    React.createElement("stop", { offset: "5%", stopColor: dataIndustria[key].color, stopOpacity: 0.8 }),
+                                                    React.createElement("stop", { offset: "95%", stopColor: dataIndustria[key].color, stopOpacity: 0.1 })
+                                                )
+                                            )
+                                        ),
+                                        React.createElement(CartesianGrid, { strokeDasharray: "3 3", vertical: false }),
+                                        React.createElement(XAxis, { dataKey: "name" }),
+                                        React.createElement(YAxis, { tickFormatter: (val) => `${val/1000}k` }),
+                                        React.createElement(RechartsTooltip, { formatter: (val) => formatNumber(val) + " m²" }),
+                                        React.createElement(Legend, null),
+                                        React.createElement(ReferenceLine, { y: objetivoTotal, label: "Objetivo", stroke: "red", strokeDasharray: "3 3" }),
+                                        Object.keys(dataIndustria).map(key => 
+                                            React.createElement(Area, { 
+                                                key: key, 
+                                                type: "monotone", 
+                                                dataKey: dataIndustria[key].label, 
+                                                stackId: "1", 
+                                                stroke: dataIndustria[key].color, 
+                                                fill: `url(#color${key})`
+                                            })
+                                        )
+                                    )
+                                )
+                            )
+                        ),
+
+                        // Gráfico Stacked
+                        React.createElement("div", { className: "bg-white p-6 rounded-xl shadow-sm border border-gray-200" },
+                            React.createElement("div", { className: "flex justify-between items-center mb-4" },
+                                React.createElement("h3", { className: "text-lg font-bold text-gray-800 flex items-center gap-2" },
+                                    React.createElement(BarChart2, { className: "w-5 h-5 text-indigo-600" }), " Desglose de Volumen (m²) por Nicho"
+                                )
+                            ),
+                            React.createElement("div", { className: "h-64 w-full" },
+                                React.createElement(ResponsiveContainer, { width: "100%", height: "100%" },
+                                    React.createElement(BarChart, { data: stackedChartData, margin: { top: 5, right: 30, left: 20, bottom: 5 } },
+                                        React.createElement(CartesianGrid, { strokeDasharray: "3 3", vertical: false }),
+                                        React.createElement(XAxis, { dataKey: "name" }),
+                                        React.createElement(YAxis, { tickFormatter: (val) => `${(val/1000).toFixed(0)}k` }),
+                                        React.createElement(RechartsTooltip, { 
+                                            cursor: { fill: '#f3f4f6' },
+                                            formatter: (value, name) => [formatNumber(value) + " m²", name],
+                                            contentStyle: { borderRadius: '8px', border: '1px solid #e5e7eb' }
+                                        }),
+                                        resultados.map(sub => 
+                                            React.createElement(Bar, { 
+                                                key: sub.id, 
+                                                dataKey: sub.subsegmento, 
+                                                stackId: "a", 
+                                                fill: sub.color, 
+                                                stroke: "#fff", 
+                                                strokeWidth: 1 
+                                            })
+                                        )
+                                    )
+                                )
+                            )
+                        ),
+
+                        // Tabla Edición
+                        React.createElement("div", { className: "bg-white p-6 rounded-xl shadow-sm border border-gray-200 overflow-hidden" },
+                            React.createElement("div", { className: "flex justify-between items-center mb-6" },
+                                React.createElement("h3", { className: "text-lg font-bold text-gray-800" }, "Planificación Táctica (Edición en Vivo)"),
+                                React.createElement("div", { className: "text-xs text-gray-400 flex items-center gap-1" },
+                                    React.createElement(RefreshCw, { className: "w-3 h-3" }), " Datos actualizados"
+                                )
+                            ),
+                            React.createElement("div", { className: "overflow-x-auto" },
+                                Object.keys(dataIndustria).map(segmentKey => {
+                                    const segmento = dataIndustria[segmentKey];
+                                    const volTargetSegmento = objetivoTotal * (mix[segmentKey] / 100);
+                                    const volRealSegmento = segmento.subsegments.reduce((acc, sub) => acc + (volTargetSegmento * (sub.share / 100)), 0);
+                                    const totalShare = segmento.subsegments.reduce((acc, sub) => acc + sub.share, 0);
+                                    
+                                    let shareBadgeClass = "bg-gray-100 text-gray-600 border-gray-200";
+                                    if (totalShare === 100) shareBadgeClass = "bg-green-100 text-green-700 border-green-200";
+                                    else if (totalShare > 100) shareBadgeClass = "bg-red-100 text-red-700 border-red-200";
+                                    else shareBadgeClass = "bg-yellow-100 text-yellow-800 border-yellow-200";
+
+                                    return React.createElement("div", { key: segmentKey, className: "mb-4 border rounded-lg overflow-hidden" },
+                                        React.createElement("div", { className: "px-4 py-2 bg-gray-50 border-b flex justify-between items-center", style: { borderLeft: `4px solid ${segmento.color}` } },
+                                            React.createElement("div", { className: "flex items-center gap-4" },
+                                                React.createElement("span", { className: "font-bold text-sm text-gray-800" }, segmento.label),
+                                                React.createElement("div", { className: "flex gap-2" },
+                                                    React.createElement("span", { className: "text-xs font-mono bg-white border border-gray-200 px-2 py-1 rounded text-gray-600 shadow-sm" },
+                                                        "Total: ", formatNumber(Math.round(volRealSegmento)), " m²"
+                                                    ),
+                                                    React.createElement("span", { className: `text-xs font-mono border px-2 py-1 rounded shadow-sm flex items-center gap-1 font-bold ${shareBadgeClass}` },
+                                                        "Share: ", totalShare, "%",
+                                                        totalShare > 100 && React.createElement(AlertTriangle, { className: "w-3 h-3" })
+                                                    )
+                                                )
+                                            ),
+                                            React.createElement("button", { 
+                                                onClick: () => addSubsegment(segmentKey),
+                                                className: "text-xs border px-2 py-1 rounded bg-white hover:bg-gray-100 flex items-center gap-1"
+                                            }, React.createElement(Plus, { className: "w-3 h-3" }), " Nicho")
+                                        ),
+                                        React.createElement("table", { className: "w-full text-xs text-left" },
+                                            React.createElement("thead", { className: "text-gray-500 bg-gray-50" },
+                                                React.createElement("tr", null,
+                                                    React.createElement("th", { className: "px-2 py-1 w-1/4" }, "Sub-Segmento"),
+                                                    React.createElement("th", { className: "px-2 py-1 w-16" }, "Share%"),
+                                                    React.createElement("th", { className: "px-2 py-1 w-32" }, "Perfil Estacional"),
+                                                    React.createElement("th", { className: "px-2 py-1 w-16" }, "m²/Caja"),
+                                                    React.createElement("th", { className: "px-2 py-1 w-20" }, "Lote"),
+                                                    React.createElement("th", { className: "px-2 py-1 w-20 bg-gray-100 font-semibold text-gray-700" }, "m²/Lote"),
+                                                    React.createElement("th", { className: "px-2 py-1 text-right w-16" }, "Clientes"),
+                                                    React.createElement("th", { className: "w-8" })
+                                                )
+                                            ),
+                                            React.createElement("tbody", null,
+                                                segmento.subsegments.map(sub => {
+                                                    const volTotalSegmento = objetivoTotal * (mix[segmentKey] / 100);
+                                                    const volSub = volTotalSegmento * (sub.share / 100);
+                                                    const cajas = sub.m2Box > 0 ? volSub / sub.m2Box : 0;
+                                                    const clientes = sub.lot > 0 ? Math.ceil(cajas / sub.lot) : 0;
+                                                    const m2PerLot = sub.m2Box * sub.lot;
+                                                    const isCustom = sub.profile === 'CUSTOM';
+
+                                                    return React.createElement("tr", { key: sub.id, className: "border-b hover:bg-gray-50" },
+                                                        React.createElement("td", { className: "px-2 py-1" },
+                                                            React.createElement("input", { 
+                                                                type: "text", 
+                                                                value: sub.name, 
+                                                                onChange: (e) => handleNameChange(segmentKey, sub.id, e.target.value),
+                                                                className: "w-full bg-transparent outline-none"
+                                                            })
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1" },
+                                                            React.createElement("input", { 
+                                                                type: "number", 
+                                                                value: sub.share, 
+                                                                onChange: (e) => handleSubsegmentChange(segmentKey, sub.id, 'share', e.target.value),
+                                                                className: "w-full text-center bg-gray-100 rounded"
+                                                            })
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1 flex gap-1" },
+                                                            React.createElement("select", { 
+                                                                value: sub.profile, 
+                                                                onChange: (e) => handleSubsegmentChange(segmentKey, sub.id, 'profile', e.target.value),
+                                                                className: `w-full text-xs border rounded p-1 outline-none ${isCustom ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-white'}`
+                                                            },
+                                                                React.createElement("option", { value: "CONSTANT" }, "Cte"),
+                                                                React.createElement("option", { value: "SUMMER_PEAK" }, "Verano"),
+                                                                React.createElement("option", { value: "WINTER_PEAK" }, "Invierno"),
+                                                                React.createElement("option", { value: "CITRUS" }, "Cítrico"),
+                                                                React.createElement("option", { value: "PEPITA" }, "Pepita"),
+                                                                React.createElement("option", { value: "FIESTAS" }, "Fiestas"),
+                                                                React.createElement("option", { value: "BERRIES" }, "Berries"),
+                                                                React.createElement("option", { value: "CUSTOM" }, "Manual...")
+                                                            ),
+                                                            React.createElement("button", { 
+                                                                onClick: () => openSeasonalityEditor(segmentKey, sub),
+                                                                className: "p-1 border rounded bg-white hover:bg-gray-100 text-gray-600",
+                                                                title: "Editar Curva Manualmente"
+                                                            }, React.createElement(Settings, { className: "w-3 h-3" }))
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1" },
+                                                            React.createElement("input", { 
+                                                                type: "number", step: "0.1", 
+                                                                value: sub.m2Box, 
+                                                                onChange: (e) => handleSubsegmentChange(segmentKey, sub.id, 'm2Box', e.target.value),
+                                                                className: "w-full text-center bg-gray-100 rounded"
+                                                            })
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1" },
+                                                            React.createElement("input", { 
+                                                                type: "number", step: "1000", 
+                                                                value: sub.lot, 
+                                                                onChange: (e) => handleSubsegmentChange(segmentKey, sub.id, 'lot', e.target.value),
+                                                                className: "w-full text-center bg-gray-100 rounded"
+                                                            })
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1 text-center font-mono bg-gray-50 text-gray-600" },
+                                                            formatNumber(m2PerLot)
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1 text-right font-bold text-blue-700" },
+                                                            clientes
+                                                        ),
+                                                        React.createElement("td", { className: "px-2 py-1" },
+                                                            React.createElement("button", { 
+                                                                onClick: () => removeSubsegment(segmentKey, sub.id),
+                                                                className: "text-gray-400 hover:text-red-500"
+                                                            }, React.createElement(Trash2, { className: "w-3 h-3" }))
+                                                        )
+                                                    );
+                                                })
+                                            )
+                                        )
+                                    );
+                                })
+                            )
+                        )
+                    ),
+
+                    // Tablero de Control
+                    React.createElement("div", { className: "mt-8 pt-8 border-t-2 border-dashed border-gray-300 lg:col-span-12" },
+                        React.createElement("h2", { className: "text-2xl font-bold text-gray-900 mb-6 flex items-center gap-2" },
+                            React.createElement(Activity, { className: "text-blue-600" }), " Tablero de Control Ejecutivo"
+                        ),
+                        React.createElement("div", { className: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6" },
+                            React.createElement("div", { className: "bg-white p-4 rounded-xl shadow border border-gray-200" },
+                                React.createElement("h3", { className: "text-sm font-bold text-gray-700 mb-2" }, "1. Eficiencia de Cartera"),
+                                React.createElement("p", { className: "text-xs text-gray-400 mb-4" }, "Esfuerzo (Clientes) vs Valor (Vol)"),
+                                React.createElement("div", { className: "h-48" },
+                                    React.createElement(ResponsiveContainer, { width: "100%", height: "100%" },
+                                        React.createElement(BarChart, { data: comparativeData, layout: "vertical" },
+                                            React.createElement(CartesianGrid, { strokeDasharray: "3 3", horizontal: false }),
+                                            React.createElement(XAxis, { type: "number", unit: "%" }),
+                                            React.createElement(YAxis, { type: "category", dataKey: "name", width: 80, tick: { fontSize: 10 } }),
+                                            React.createElement(RechartsTooltip, { formatter: (val) => val.toFixed(1) + "%" }),
+                                            React.createElement(Legend, { iconSize: 8, wrapperStyle: { fontSize: '10px' } }),
+                                            React.createElement(Bar, { dataKey: "volShare", name: "% Volumen", fill: "#cbd5e1", radius: [0, 4, 4, 0], barSize: 10 }),
+                                            React.createElement(Bar, { dataKey: "clientShare", name: "% Clientes", radius: [0, 4, 4, 0], barSize: 10 },
+                                                comparativeData.map((entry, index) => React.createElement(Cell, { key: `cell-${index}`, fill: entry.color }))
+                                            )
+                                        )
+                                    )
+                                )
+                            ),
+                            React.createElement("div", { className: "bg-white p-4 rounded-xl shadow border border-gray-200" },
+                                React.createElement("h3", { className: "text-sm font-bold text-gray-700 mb-2" }, "2. Proyección de Caja ($)"),
+                                React.createElement("p", { className: "text-xs text-gray-400 mb-4" }, "Ingreso estimado por mes"),
+                                React.createElement("div", { className: "h-48" },
+                                    React.createElement(ResponsiveContainer, { width: "100%", height: "100%" },
+                                        React.createElement(BarChart, { data: revenueData },
+                                            React.createElement(CartesianGrid, { strokeDasharray: "3 3", vertical: false }),
+                                            React.createElement(XAxis, { dataKey: "name", tick: { fontSize: 10 } }),
+                                            React.createElement(YAxis, { hide: true }),
+                                            React.createElement(RechartsTooltip, { formatter: (val) => formatShortCurrency(val) }),
+                                            Object.keys(dataIndustria).map(key => 
+                                                React.createElement(Bar, { key: key, dataKey: dataIndustria[key].label, stackId: "a", fill: dataIndustria[key].color })
+                                            )
+                                        )
+                                    )
+                                )
+                            ),
+                            React.createElement("div", { className: "bg-white p-4 rounded-xl shadow border border-gray-200" },
+                                React.createElement("h3", { className: "text-sm font-bold text-gray-700 mb-2" }, "3. Eficiencia Comercial"),
+                                React.createElement("p", { className: "text-xs text-gray-400 mb-4" }, "Facturación Promedio por Cliente"),
+                                React.createElement("div", { className: "h-48" },
+                                    React.createElement(ResponsiveContainer, { width: "100%", height: "100%" },
+                                        React.createElement(BarChart, { data: efficiencyData },
+                                            React.createElement(CartesianGrid, { strokeDasharray: "3 3", vertical: false }),
+                                            React.createElement(XAxis, { dataKey: "name", tick: { fontSize: 10 }, interval: 0 }),
+                                            React.createElement(YAxis, { hide: true }),
+                                            React.createElement(RechartsTooltip, { formatter: (val) => formatShortCurrency(val) }),
+                                            React.createElement(Bar, { dataKey: "ticket", name: "Ticket Promedio", radius: [4, 4, 0, 0] },
+                                                efficiencyData.map((entry, index) => React.createElement(Cell, { key: `cell-${index}`, fill: entry.color }))
+                                            )
+                                        )
+                                    )
+                                )
+                            ),
+                            React.createElement("div", { className: "bg-white p-4 rounded-xl shadow border border-gray-200" },
+                                React.createElement("h3", { className: "text-sm font-bold text-gray-700 mb-2" }, "4. Estrés Operativo"),
+                                React.createElement("p", { className: "text-xs text-gray-400 mb-4" }, "Unidades Físicas (Cajas) a producir"),
+                                React.createElement("div", { className: "h-48" },
+                                    React.createElement(ResponsiveContainer, { width: "100%", height: "100%" },
+                                        React.createElement(AreaChart, { data: operationalData },
+                                            React.createElement(CartesianGrid, { strokeDasharray: "3 3", vertical: false }),
+                                            React.createElement(XAxis, { dataKey: "name", tick: { fontSize: 10 } }),
+                                            React.createElement(YAxis, { hide: true }),
+                                            React.createElement(RechartsTooltip, { formatter: (val) => (val/1000).toFixed(0) + "k u." }),
+                                            Object.keys(dataIndustria).map(key => 
+                                                React.createElement(Area, { key: key, type: "monotone", dataKey: dataIndustria[key].label, stackId: "1", stroke: dataIndustria[key].color, fill: dataIndustria[key].color })
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                ),
+
+                // Modal Edición
+                modalOpen && editingSub && React.createElement("div", { className: "fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50 backdrop-blur-sm" },
+                    React.createElement("div", { className: "bg-white rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden" },
+                        React.createElement("div", { className: "bg-gray-100 px-6 py-4 border-b flex justify-between items-center" },
+                            React.createElement("div", null,
+                                React.createElement("h3", { className: "text-lg font-bold text-gray-800" }, "Editar Perfil Estacional"),
+                                React.createElement("p", { className: "text-sm text-gray-500" }, editingSub.name)
+                            ),
+                            React.createElement("button", { onClick: () => setModalOpen(false), className: "text-gray-400 hover:text-gray-600" },
+                                React.createElement(X, { className: "w-6 h-6" })
+                            )
+                        ),
+                        React.createElement("div", { className: "p-6" },
+                            React.createElement("div", { className: "flex justify-between items-center mb-4" },
+                                React.createElement("p", { className: "text-sm text-gray-600" }, "Ajusta los factores mensuales. (1.0 = Promedio, 0 = Sin venta, 2.0 = Pico)"),
+                                React.createElement("button", { 
+                                    onClick: normalizeFactors,
+                                    className: "text-xs flex items-center gap-1 bg-blue-50 text-blue-700 px-3 py-1 rounded hover:bg-blue-100 transition-colors"
+                                }, React.createElement(BarChart2, { className: "w-3 h-3" }), " Normalizar a Promedio 1.0")
+                            ),
+                            React.createElement("div", { className: "grid grid-cols-6 gap-4 mb-6" },
+                                ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'].map((mes, idx) => 
+                                    React.createElement("div", { key: idx, className: "flex flex-col items-center" },
+                                        React.createElement("div", { className: "h-24 w-8 bg-gray-100 rounded-t relative overflow-hidden group border border-gray-200" },
+                                            React.createElement("div", { 
+                                                className: "absolute bottom-0 w-full bg-blue-500 transition-all duration-300",
+                                                style: { height: `${Math.min(tempFactors[idx] * 33, 100)}%` }
+                                            }),
+                                            React.createElement("input", { 
+                                                type: "range", min: "0", max: "3", step: "0.1",
+                                                value: tempFactors[idx],
+                                                onChange: (e) => updateTempFactor(idx, e.target.value),
+                                                className: "absolute inset-0 opacity-0 cursor-pointer",
+                                                title: `Factor: ${tempFactors[idx]}`
+                                            })
+                                        ),
+                                        React.createElement("span", { className: "text-xs font-bold text-gray-500 mt-1" }, mes),
+                                        React.createElement("input", { 
+                                            type: "number", step: "0.1", min: "0", max: "5",
+                                            value: tempFactors[idx],
+                                            onChange: (e) => updateTempFactor(idx, e.target.value),
+                                            className: "w-12 text-center text-xs border rounded p-1 mt-1 focus:ring-1 focus:ring-blue-500 outline-none"
+                                        })
+                                    )
+                                )
+                            ),
+                            React.createElement("div", { className: "bg-yellow-50 p-3 rounded text-xs text-yellow-800 flex items-start gap-2" },
+                                React.createElement(AlertTriangle, { className: "w-4 h-4 mt-0.5 flex-shrink-0" }),
+                                React.createElement("p", null, 
+                                    React.createElement("strong", null, "Nota:"), " Si pones meses en 0, el volumen anual de este subsegmento bajará a menos que compenses subiendo otros meses (ej: 2.0). Usa \"Normalizar\" si quieres mantener el volumen anual constante."
+                                )
+                            )
+                        ),
+                        React.createElement("div", { className: "px-6 py-4 border-t bg-gray-50 flex justify-end gap-3" },
+                            React.createElement("button", { 
+                                onClick: () => setModalOpen(false),
+                                className: "px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded hover:bg-gray-50"
+                            }, "Cancelar"),
+                            React.createElement("button", { 
+                                onClick: saveSeasonality,
+                                className: "px-4 py-2 text-sm font-bold text-white bg-blue-600 rounded hover:bg-blue-700 flex items-center gap-2"
+                            }, React.createElement(Check, { className: "w-4 h-4" }), " Guardar Cambios")
+                        )
+                    )
+                )
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(React.createElement(SimuladorEstrategico));
+    </script>
+</body>
+</html>
